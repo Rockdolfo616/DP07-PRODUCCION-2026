@@ -88,10 +88,37 @@ def estilo_tabla(df):
     )
 
 @st.cache_resource
-def conexion():
+def conexion(firma=None):
     if not DB.exists():
         return None
     return sqlite3.connect(f"file:{DB}?mode=ro", uri=True, check_same_thread=False)
+
+def seleccionar_casillas(panel, opciones, prefijo, columnas=1):
+    """Selección múltiple; Select All controla las casillas visibles."""
+    claves = [prefijo + str(v) for v in opciones]
+    clave_todas = prefijo + "__select_all__"
+    for clave in claves:
+        if clave not in st.session_state:
+            st.session_state[clave] = True
+    def cambiar_todas():
+        for clave in claves:
+            st.session_state[clave] = st.session_state[clave_todas]
+    def sincronizar_todas():
+        st.session_state[clave_todas] = all(st.session_state[k] for k in claves)
+    if not claves:
+        return []
+    # Antes de crear el widget, sincronizar con las opciones disponibles.
+    sincronizar_todas()
+    panel.checkbox("Select All", key=clave_todas, on_change=cambiar_todas)
+    contenedores = panel.columns(columnas) if columnas > 1 else [panel]
+    return [v for i, (v, clave) in enumerate(zip(opciones, claves))
+            if contenedores[i % columnas].checkbox(str(v), key=clave,
+                                                    on_change=sincronizar_todas)]
+
+
+def etiqueta_filtro(v):
+    return ", ".join(json.loads(v[7:])) if isinstance(v,str) and v.startswith("@MULTI@") else v
+
 
 def condicion(selecciones, hasta=None):
     partes, params = [], []
@@ -115,7 +142,7 @@ def opciones_siguiente(conn, selecciones, indice):
     sql = f"""
         SELECT DISTINCT {key}
         FROM estados
-        WHERE {where} AND {key} IS NOT NULL
+        WHERE {where} AND {key} IS NOT NULL AND {key} NOT LIKE '@MULTI@%'
         ORDER BY {key}
     """
     vals = [r[0] for r in conn.execute(sql, params).fetchall()]
@@ -145,6 +172,9 @@ def cargar_resultado(conn, selecciones):
         if not row:
             return None
         blob = bytes(row[0])
+        if blob.startswith(b"REF:"):
+            ref = int(blob[4:])
+            blob = bytes(conn.execute("SELECT resultado_blob FROM estados WHERE id=?", (ref,)).fetchone()[0])
         if blob.startswith(b"\xfd7zXZ\x00"):
             bruto = lzma.decompress(blob, format=lzma.FORMAT_XZ)
         else:
@@ -288,10 +318,60 @@ def mostrar_perfil(payload, nombre, numero_causas):
         ])
     )
     st.dataframe(sty, use_container_width=True, hide_index=True)
+    st.download_button("⬇️ Descargar tabla en Excel", data=dataframe_a_excel_bytes(salida.set_index("Nro"), nombre), file_name=nombre.lower().replace(" ", "_") + ".xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="dl_" + nombre)
     st.caption("Fuente: PRAS 2026")
     st.caption("Elaborado: Unidad Provincial de Estadística y Análisis de la Información del Sistema Nacional de Salud")
 
-conn = conexion()
+def mostrar_establecimientos(resultado):
+    st.markdown("---")
+    st.header("PRODUCCIÓN POR ESTABLECIMIENTO DE SALUD")
+    datos = resultado.get("establecimientos")
+    if datos is None:
+        st.info("Módulo disponible al generar la nueva base.")
+        return {}
+    indicadores = ["Consultas", "Atenciones", "Pacientes únicos"]
+    nombres = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"]
+    periodo = st.selectbox("Período del módulo", ["Acumulado"] + nombres, key="est_periodo")
+    mes = None if periodo == "Acumulado" else nombres.index(periodo)+1
+    def elegir(total, mensual):
+        return total if mes is None else next((v[1:] for v in mensual if v[0]==mes), [0,0,0])
+    total = elegir(datos["total"], datos["meses"])
+    tabla = pd.DataFrame([[v[0], *elegir(v[1:4], v[4])] for v in datos["filas"]], columns=["Establecimiento"]+indicadores)
+    tabla = tabla.loc[tabla["Consultas"]>0].copy()
+    cols = st.columns(4)
+    cols[0].metric("Establecimientos con consultas", formato_numero(len(tabla)))
+    for i, indicador in enumerate(indicadores):
+        cols[i+1].metric(indicador, formato_numero(total[i]))
+    if tabla.empty:
+        st.info("No existen consultas para el período seleccionado.")
+        return {}
+    indicador = st.selectbox("Ordenar ranking por", indicadores, key="est_ranking")
+    tabla["% de atenciones"] = tabla["Atenciones"] / total[1] * 100 if total[1] else 0.0
+    tabla = tabla.sort_values([indicador,"Establecimiento"], ascending=[False,True]).reset_index(drop=True)
+    tabla.index = tabla.index+1
+    tabla.index.name = "Nro."
+    st.subheader("Ranking de establecimientos")
+    st.dataframe(tabla.style.format({**{c: formato_numero for c in indicadores}, "% de atenciones": "{:.2f}%"}), use_container_width=True)
+    boton_descarga_excel(tabla,"ranking_establecimientos.xlsx","Ranking","dl_est_ranking")
+    st.caption("Fuente: PRAS 2026")
+    st.caption("Elaborado: Unidad Provincial de Estadística y Análisis de la Información del Sistema Nacional de Salud")
+    st.caption("Denominador: atenciones únicas de la selección. Si una atención figura en varias unidades, los porcentajes pueden sumar más de 100%.")
+    st.subheader("Evolución mensual por establecimiento")
+    opciones = [v[0] for v in datos["filas"]]
+    indice = st.selectbox("Establecimiento para evolución", list(range(len(opciones)+1)), format_func=lambda i: "Total de la selección" if i==0 else opciones[i-1], key="est_evolucion")
+    mensual = datos["meses"] if indice==0 else datos["filas"][indice-1][4]
+    por_mes = {v[0]: v[1:] for v in mensual}
+    evolucion = pd.DataFrame([por_mes.get(i,[0,0,0]) for i in range(1,13)], index=pd.Index(nombres,name="Mes"), columns=indicadores)
+    st.dataframe(evolucion.style.format(formato_numero), use_container_width=True)
+    st.line_chart(evolucion)
+    boton_descarga_excel(evolucion,"evolucion_establecimientos.xlsx","Evolución","dl_est_evolucion")
+    st.caption("Fuente: PRAS 2026")
+    st.caption("Elaborado: Unidad Provincial de Estadística y Análisis de la Información del Sistema Nacional de Salud")
+    resumen = pd.DataFrame([total],columns=indicadores,index=pd.Index(["Total de la selección"],name="Universo"))
+    return {"Ranking establecimientos":tabla,"Evolucion establecimiento":evolucion,"Total establecimientos":resumen}
+
+
+conn = conexion((DB.stat().st_mtime_ns, DB.stat().st_size) if DB.exists() else None)
 if conn is None:
     st.error(
         "No se encontró datos_publicos.db. Ejecute GENERAR_DATOS_PUBLICOS.py "
@@ -306,8 +386,15 @@ st.sidebar.title("FILTRO")
 selecciones = {}
 for i, (etiqueta, key) in enumerate(FILTROS):
     vals = opciones_siguiente(conn, selecciones, i)
-    valor = st.sidebar.selectbox(etiqueta, ["Todos"] + vals, key=f"f_{key}")
-    selecciones[key] = valor
+    if key != "nivel":
+        selecciones[key] = st.sidebar.selectbox(etiqueta, ["Todos"] + vals, key=f"f_{key}")
+        continue
+    with st.sidebar.expander("Nivel de Atención", expanded=False) as panel_nivel:
+        elegidos = seleccionar_casillas(panel_nivel, vals, "nivel_check_")
+    if not elegidos and vals:
+        st.info("Seleccione al menos un nivel de atención.")
+        st.stop()
+    selecciones[key] = "Todos" if elegidos == vals else elegidos[0] if len(elegidos)==1 else "@MULTI@" + json.dumps(elegidos, ensure_ascii=False, separators=(",", ":"))
 
 resultado = cargar_resultado(conn, selecciones)
 if resultado is None:
@@ -317,7 +404,7 @@ if resultado is None:
 st.sidebar.caption(f"Registros seleccionados: {formato_numero(resultado['registros'])}")
 with st.sidebar.expander("Filtros aplicados"):
     for etiqueta, key in FILTROS:
-        st.write(f"**{etiqueta}:** {selecciones[key]}")
+        st.write(f"**{etiqueta}:** {etiqueta_filtro(selecciones[key])}")
 
 # ---------------------------------------------------------------------
 # RESUMEN GENERAL
@@ -328,7 +415,7 @@ c1.metric("Total de Consultas", formato_numero(resultado["total_consultas"]))
 c2.metric("Total de Atenciones", formato_numero(resultado["total_atenciones"]))
 
 activos = [
-    f"{etiqueta}: {selecciones[key]}"
+    f"{etiqueta}: {etiqueta_filtro(selecciones[key])}"
     for etiqueta, key in FILTROS if selecciones[key] != "Todos"
 ]
 if activos:
@@ -340,6 +427,19 @@ if activos:
 st.markdown("---")
 st.subheader("Total de consultas y atenciones por Especialidad")
 tabla_esp = tabla_especialidad(resultado["especialidad"])
+opciones_esp = [x for x in tabla_esp.index if x != "Total general"]
+with st.expander("Seleccionar especialidades", expanded=False) as panel_esp:
+    seleccion_esp = seleccionar_casillas(panel_esp, opciones_esp, "esp_check_", columnas=3)
+if seleccion_esp != opciones_esp:
+    if "patrones_especialidad" not in resultado:
+        st.warning("Actualice la base para recalcular atenciones únicas por especialidades seleccionadas.")
+    else:
+        tabla_esp = tabla_esp.loc[seleccion_esp].copy()
+        total_esp = tabla_esp.sum(axis=0)
+        elegidas = set(seleccion_esp)
+        total_esp[("Total", "Atenciones")] = sum(n for grupo,n in resultado["patrones_especialidad"] if elegidas.intersection(grupo))
+        tabla_esp.loc["Total general"] = total_esp
+        tabla_esp = tabla_esp.astype(int)
 st.dataframe(estilo_tabla(tabla_esp), use_container_width=True)
 boton_descarga_excel(tabla_esp, "consultas_atenciones_especialidad.xlsx", "Especialidad", "dl_esp")
 st.caption("Fuente: PRAS 2026")
@@ -384,6 +484,8 @@ else:
     st.caption("Elaborado: Unidad Provincial de Estadística y Análisis de la Información del Sistema Nacional de Salud")
 
 st.markdown("---")
+tablas_establecimientos = mostrar_establecimientos(resultado)
+st.markdown("---")
 st.subheader("DESCARGA DE RESULTADOS AGREGADOS")
 tablas_exportar = {
     "Especialidad": tabla_esp,
@@ -393,6 +495,7 @@ tablas_exportar = {
 }
 if not emb.empty:
     tablas_exportar["Embarazadas"] = emb
+tablas_exportar.update(tablas_establecimientos)
 
 st.download_button(
     "📥 Descargar tablas principales en un solo Excel",
