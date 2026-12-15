@@ -32,3 +32,25 @@ env/
 # Sistema operativo
 .DS_Store
 Thumbs.db
+
+# Archivos temporales SQLite
+*.db-shm
+*.db-wal
+*.db-journal
+
+# Programas de procesamiento institucional
+PRODUC_optimizado.py
+GENERAR_DATOS_PUBLICOS*.py
+OPTIMIZAR_DATOS_PUBLICOS.py
+
+# Archivos de origen confidenciales
+*.xlsx
+*.xls
+*.csv
+
+# Archivos temporales Python
+__pycache__/
+*.pyc
+
+# Carpeta de procesamiento
+PUBLICAR/

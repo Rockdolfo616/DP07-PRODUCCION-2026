@@ -23,6 +23,7 @@ from pathlib import Path
 
 import pandas as pd
 import streamlit as st
+import altair as alt
 
 BASE = Path(__file__).resolve().parent
 DB = BASE / "datos_publicos.db"
@@ -84,6 +85,10 @@ div[data-testid="stMetric"] {
 }
 </style>
 """, unsafe_allow_html=True)
+
+banner = BASE / "banner_institucional.png"
+if banner.is_file():
+    st.image(str(banner), use_container_width=True)
 
 st.title("TOTAL DE CONSULTAS Y ATENCIONES")
 st.markdown("**DIRECCIÓN PROVINCIAL DE EL ORO**")
@@ -395,7 +400,20 @@ def mostrar_establecimientos(resultado):
     por_mes = {v[0]: v[1:] for v in mensual}
     evolucion = pd.DataFrame([por_mes.get(i,[0,0,0]) for i in range(1,13)], index=pd.Index(nombres,name="Mes"), columns=indicadores)
     st.dataframe(evolucion.style.format(formato_numero), use_container_width=True)
-    st.line_chart(evolucion)
+    grafico_datos = evolucion.reset_index().melt(
+        id_vars="Mes", var_name="Indicador", value_name="Cantidad"
+    )
+    grafico_datos["OrdenMes"] = grafico_datos["Mes"].map(
+        {mes: i for i, mes in enumerate(nombres, start=1)}
+    )
+    grafico = alt.Chart(grafico_datos).mark_line(point=True).encode(
+        x=alt.X("Mes:O", sort=list(nombres), axis=alt.Axis(labelAngle=0), title="Mes"),
+        y=alt.Y("Cantidad:Q", title="Cantidad"),
+        color=alt.Color("Indicador:N", title="Indicador"),
+        order=alt.Order("OrdenMes:Q"),
+        tooltip=["Mes:O", "Indicador:N", alt.Tooltip("Cantidad:Q", format=",d")],
+    )
+    st.altair_chart(grafico, use_container_width=True)
     boton_descarga_excel(evolucion,"evolucion_establecimientos.xlsx","Evolución","dl_est_evolucion")
     st.caption("Fuente: PRAS 2026")
     st.caption("Elaborado: Unidad Provincial de Estadística y Análisis de la Información del Sistema Nacional de Salud")
