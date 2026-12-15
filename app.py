@@ -77,25 +77,32 @@ st.set_page_config(
 
 st.markdown("""
 <style>
-.block-container {padding-top: 2rem; padding-bottom: 3rem;}
+.block-container {padding-top: 1.5rem; padding-bottom: 2rem; max-width: 1500px;}
+h1, h2, h3 {color: #45417e !important; letter-spacing: -0.025em;}
+section[data-testid="stSidebar"] {border-right: 1px solid #dedee8;}
 div[data-testid="stMetric"] {
-    border: 1px solid rgba(49, 51, 63, 0.18);
-    padding: 1rem;
-    border-radius: 0.6rem;
+    border: 1px solid #dcdbe8; border-top: 4px solid #45417e;
+    padding: 1rem; border-radius: 0.7rem; background: #ffffff;
+    box-shadow: 0 2px 8px rgba(69,65,126,.06);
+}
+div[data-testid="stMetric"] [data-testid="stMetricValue"] {color: #45417e; font-weight: 650;}
+div[data-testid="stMetric"] [data-testid="stMetricLabel"] {color: #39364e;}
+div[data-testid="stDownloadButton"] button {border-color: #45417e;}
+div[data-testid="stDownloadButton"] button:hover {color: #45417e; border-color: #45417e;}
+.dp07-accent {height: 4px; background: #ffc719; border-radius: 4px; margin: .3rem 0 1rem;}
+@media (prefers-color-scheme: dark) {
+  h1,h2,h3 {color: #aaa6e8 !important;}
 }
 </style>
 """, unsafe_allow_html=True)
 
 banner = BASE / "banner_institucional.png"
 if banner.is_file():
-    st.image(str(banner), use_container_width=True)
-
+    _, centro, _ = st.columns([1, 5, 1])
+    centro.image(str(banner), use_container_width=True)
+st.markdown('<div class="dp07-accent"></div>', unsafe_allow_html=True)
 st.title("TOTAL DE CONSULTAS Y ATENCIONES")
-st.markdown("**DIRECCIÓN PROVINCIAL DE EL ORO**")
-st.caption(
-    "Producción de establecimientos de salud — resultados estadísticos agregados. "
-    "Fuente: PRAS 2026."
-)
+st.caption("Dirección Provincial de Salud de El Oro · Producción de establecimientos de salud · Fuente: PRAS")
 
 def formato_numero(x):
     try:
@@ -359,7 +366,15 @@ def mostrar_perfil(payload, nombre, numero_causas):
     st.caption("Fuente: PRAS 2026")
     st.caption("Elaborado: Unidad Provincial de Estadística y Análisis de la Información del Sistema Nacional de Salud")
 
-def mostrar_establecimientos(resultado):
+def meses_periodo_disponible(conn, anio):
+    # Consultar el universo del año, sin filtros territoriales ni de nivel.
+    general = cargar_resultado(conn, {"anio": anio})
+    datos = (general or {}).get("establecimientos", {})
+    meses = [int(v[0]) for v in datos.get("meses", []) if 1 <= int(v[0]) <= 12]
+    return max(meses, default=0)
+
+
+def mostrar_establecimientos(resultado, ultimo_mes):
     st.markdown("---")
     st.header("PRODUCCIÓN POR ESTABLECIMIENTO DE SALUD")
     datos = resultado.get("establecimientos")
@@ -368,6 +383,13 @@ def mostrar_establecimientos(resultado):
         return {}
     indicadores = ["Consultas", "Atenciones", "Pacientes únicos"]
     nombres = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"]
+    if not ultimo_mes:
+        st.info("No se dispone de información mensual para el período seleccionado.")
+        return {}
+    nombres = nombres[:ultimo_mes]
+    st.caption(f"Período disponible: enero a {nombres[-1].lower()}.")
+    if st.session_state.get("est_periodo") not in ["Acumulado"] + nombres:
+        st.session_state["est_periodo"] = "Acumulado"
     periodo = st.selectbox("Período del módulo", ["Acumulado"] + nombres, key="est_periodo")
     mes = None if periodo == "Acumulado" else nombres.index(periodo)+1
     def elegir(total, mensual):
@@ -398,7 +420,7 @@ def mostrar_establecimientos(resultado):
     indice = st.selectbox("Establecimiento para evolución", list(range(len(opciones)+1)), format_func=lambda i: "Total de la selección" if i==0 else opciones[i-1], key="est_evolucion")
     mensual = datos["meses"] if indice==0 else datos["filas"][indice-1][4]
     por_mes = {v[0]: v[1:] for v in mensual}
-    evolucion = pd.DataFrame([por_mes.get(i,[0,0,0]) for i in range(1,13)], index=pd.Index(nombres,name="Mes"), columns=indicadores)
+    evolucion = pd.DataFrame([por_mes.get(i,[0,0,0]) for i in range(1,ultimo_mes+1)], index=pd.Index(nombres,name="Mes"), columns=indicadores)
     st.dataframe(evolucion.style.format(formato_numero), use_container_width=True)
     grafico_datos = evolucion.reset_index().melt(
         id_vars="Mes", var_name="Indicador", value_name="Cantidad"
@@ -409,10 +431,11 @@ def mostrar_establecimientos(resultado):
     grafico = alt.Chart(grafico_datos).mark_line(point=True).encode(
         x=alt.X("Mes:O", sort=list(nombres), axis=alt.Axis(labelAngle=0), title="Mes"),
         y=alt.Y("Cantidad:Q", title="Cantidad"),
-        color=alt.Color("Indicador:N", title="Indicador"),
+        color=alt.Color("Indicador:N", title="Indicador", scale=alt.Scale(domain=indicadores, range=["#45417e", "#1675a9", "#c23845"]), legend=alt.Legend(orient="bottom")),
         order=alt.Order("OrdenMes:Q"),
         tooltip=["Mes:O", "Indicador:N", alt.Tooltip("Cantidad:Q", format=",d")],
     )
+    grafico = grafico.properties(height=340).configure_view(stroke=None).configure_axis(gridColor="#e5e7eb")
     st.altair_chart(grafico, use_container_width=True)
     boton_descarga_excel(evolucion,"evolucion_establecimientos.xlsx","Evolución","dl_est_evolucion")
     st.caption("Fuente: PRAS 2026")
@@ -439,7 +462,8 @@ if conn is None:
 # ---------------------------------------------------------------------
 # FILTROS EN CASCADA
 # ---------------------------------------------------------------------
-st.sidebar.title("FILTRO")
+st.sidebar.title("Filtros de análisis")
+st.sidebar.caption("Seleccione el ámbito territorial y nivel de atención.")
 selecciones = {}
 for i, (etiqueta, key) in enumerate(FILTROS):
     vals = opciones_siguiente(conn, selecciones, i)
@@ -466,10 +490,27 @@ with st.sidebar.expander("Filtros aplicados"):
 # ---------------------------------------------------------------------
 # RESUMEN GENERAL
 # ---------------------------------------------------------------------
+ultimo_mes = meses_periodo_disponible(conn, selecciones["anio"])
+nombres_periodo = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+anios = opciones_siguiente(conn, {}, 0)
+anio_visible = selecciones["anio"] if selecciones["anio"] != "Todos" else (anios[0] if len(anios) == 1 else "")
+if ultimo_mes and anio_visible:
+    st.caption(f"Período disponible: enero – {nombres_periodo[ultimo_mes-1]} de {anio_visible}" if ultimo_mes > 1 else f"Período disponible: enero de {anio_visible}")
+try:
+    fila_fecha = conn.execute("SELECT valor FROM metadata WHERE clave = ?", ("generado_en",)).fetchone()
+    if fila_fecha:
+        fecha = pd.to_datetime(fila_fecha[0], errors="coerce")
+        if pd.notna(fecha):
+            st.caption(f"Base generada: {fecha:%d/%m/%Y}")
+except sqlite3.Error:
+    pass
 st.subheader("RESUMEN GENERAL")
-c1, c2 = st.columns(2)
+c1, c2, c3 = st.columns(3)
 c1.metric("Total de Consultas", formato_numero(resultado["total_consultas"]))
 c2.metric("Total de Atenciones", formato_numero(resultado["total_atenciones"]))
+total_est = (resultado.get("establecimientos") or {}).get("total", [])
+c3.metric("Pacientes únicos con consulta", formato_numero(total_est[2]) if len(total_est) >= 3 else "No disponible")
+st.caption("Pacientes únicos: personas con consulta registrada, deduplicadas en la selección completa; no es la suma de los meses.")
 
 activos = [
     f"{etiqueta}: {etiqueta_filtro(selecciones[key])}"
@@ -541,7 +582,9 @@ else:
     st.caption("Elaborado: Unidad Provincial de Estadística y Análisis de la Información del Sistema Nacional de Salud")
 
 st.markdown("---")
-tablas_establecimientos = mostrar_establecimientos(resultado)
+tablas_establecimientos = mostrar_establecimientos(
+    resultado, ultimo_mes
+)
 st.markdown("---")
 st.subheader("DESCARGA DE RESULTADOS AGREGADOS")
 tablas_exportar = {
@@ -581,3 +624,9 @@ st.caption(
     "Fuente: PRAS 2026 | Elaborado: Unidad Provincial de Estadística y Análisis "
     "de la Información del Sistema Nacional de Salud."
 )
+
+# Pie institucional extraído de la hoja membretada oficial.
+pie = BASE / "pie_institucional.png"
+if pie.is_file():
+    st.image(str(pie), width=340)
+st.caption("Dashboard de producción en salud · DP07 · Ministerio de Salud Pública")
