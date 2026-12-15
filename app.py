@@ -11,6 +11,10 @@ acceso a la base confidencial.
 """
 
 import io
+import hashlib
+import tempfile
+import os
+import shutil
 import json
 import sqlite3
 import zlib
@@ -20,7 +24,34 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-DB = Path(__file__).with_name("datos_publicos.db")
+BASE = Path(__file__).resolve().parent
+DB = BASE / "datos_publicos.db"
+
+@st.cache_resource
+def reconstruir_base(manifest_text):
+    m = json.loads(manifest_text)
+    carpeta = Path(tempfile.mkdtemp(prefix="dp07_"))
+    destino = carpeta / "datos_publicos.db"
+    total = hashlib.sha256()
+    try:
+        with destino.open("wb") as out:
+            for p in m["partes"]:
+                nombre = p["nombre"]
+                if Path(nombre).name != nombre:
+                    raise ValueError("Nombre de parte inválido")
+                h = hashlib.sha256(); n = 0
+                with (BASE / nombre).open("rb") as f:
+                    for b in iter(lambda: f.read(1024**2), b""):
+                        h.update(b); total.update(b); out.write(b); n += len(b)
+                if n != p["bytes"] or h.hexdigest() != p["sha256"]:
+                    raise ValueError("Parte dañada: " + nombre)
+        if destino.stat().st_size != m["bytes"] or total.hexdigest() != m["sha256"]:
+            raise ValueError("Base reconstruida no coincide")
+        return destino
+    except Exception:
+        shutil.rmtree(carpeta, ignore_errors=True)
+        raise
+
 
 FILTROS = [
     ("Año", "anio"),
@@ -88,10 +119,11 @@ def estilo_tabla(df):
     )
 
 @st.cache_resource
-def conexion(firma=None):
-    if not DB.exists():
+def conexion(firma=None, ruta=None):
+    db = Path(ruta) if ruta else DB
+    if not db.exists():
         return None
-    return sqlite3.connect(f"file:{DB}?mode=ro", uri=True, check_same_thread=False)
+    return sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, check_same_thread=False)
 
 def seleccionar_casillas(panel, opciones, prefijo, columnas=1):
     """Selección múltiple; Select All controla las casillas visibles."""
@@ -371,7 +403,14 @@ def mostrar_establecimientos(resultado):
     return {"Ranking establecimientos":tabla,"Evolucion establecimiento":evolucion,"Total establecimientos":resumen}
 
 
-conn = conexion((DB.stat().st_mtime_ns, DB.stat().st_size) if DB.exists() else None)
+manifest = BASE / "datos_publicos.manifest.json"
+if manifest.exists():
+    try:
+        DB = reconstruir_base(manifest.read_text(encoding="utf-8"))
+    except Exception as exc:
+        st.error(f"No se pudo reconstruir la base: {exc}")
+        st.stop()
+conn = conexion((DB.stat().st_mtime_ns, DB.stat().st_size) if DB.exists() else None, str(DB))
 if conn is None:
     st.error(
         "No se encontró datos_publicos.db. Ejecute GENERAR_DATOS_PUBLICOS.py "
@@ -389,7 +428,12 @@ for i, (etiqueta, key) in enumerate(FILTROS):
     if key != "nivel":
         selecciones[key] = st.sidebar.selectbox(etiqueta, ["Todos"] + vals, key=f"f_{key}")
         continue
-    selecciones[key] = st.sidebar.selectbox(etiqueta, ["Todos"] + vals, key=f"f_{key}_compatible")
+    with st.sidebar.expander("Nivel de Atención", expanded=False) as panel_nivel:
+        elegidos = seleccionar_casillas(panel_nivel, vals, "nivel_check_")
+    if not elegidos and vals:
+        st.info("Seleccione al menos un nivel de atención.")
+        st.stop()
+    selecciones[key] = "Todos" if elegidos == vals else elegidos[0] if len(elegidos)==1 else "@MULTI@" + json.dumps(elegidos, ensure_ascii=False, separators=(",", ":"))
 
 resultado = cargar_resultado(conn, selecciones)
 if resultado is None:
@@ -423,21 +467,18 @@ st.markdown("---")
 st.subheader("Total de consultas y atenciones por Especialidad")
 tabla_esp = tabla_especialidad(resultado["especialidad"])
 opciones_esp = [x for x in tabla_esp.index if x != "Total general"]
-if "patrones_especialidad" in resultado:
-    with st.expander("Seleccionar especialidades", expanded=False) as panel_esp:
-        seleccion_esp = seleccionar_casillas(panel_esp, opciones_esp, "esp_check_", columnas=3)
-    if seleccion_esp != opciones_esp:
-        if "patrones_especialidad" not in resultado:
-            st.warning("Actualice la base para recalcular atenciones únicas por especialidades seleccionadas.")
-        else:
-            tabla_esp = tabla_esp.loc[seleccion_esp].copy()
-            total_esp = tabla_esp.sum(axis=0)
-            elegidas = set(seleccion_esp)
-            total_esp[("Total", "Atenciones")] = sum(n for grupo,n in resultado["patrones_especialidad"] if elegidas.intersection(grupo))
-            tabla_esp.loc["Total general"] = total_esp
-            tabla_esp = tabla_esp.astype(int)
-else:
-    st.caption("La base actual permite visualizar todas las especialidades; la selección múltiple requiere regenerar la base.")
+with st.expander("Seleccionar especialidades", expanded=False) as panel_esp:
+    seleccion_esp = seleccionar_casillas(panel_esp, opciones_esp, "esp_check_", columnas=3)
+if seleccion_esp != opciones_esp:
+    if "patrones_especialidad" not in resultado:
+        st.warning("Actualice la base para recalcular atenciones únicas por especialidades seleccionadas.")
+    else:
+        tabla_esp = tabla_esp.loc[seleccion_esp].copy()
+        total_esp = tabla_esp.sum(axis=0)
+        elegidas = set(seleccion_esp)
+        total_esp[("Total", "Atenciones")] = sum(n for grupo,n in resultado["patrones_especialidad"] if elegidas.intersection(grupo))
+        tabla_esp.loc["Total general"] = total_esp
+        tabla_esp = tabla_esp.astype(int)
 st.dataframe(estilo_tabla(tabla_esp), use_container_width=True)
 boton_descarga_excel(tabla_esp, "consultas_atenciones_especialidad.xlsx", "Especialidad", "dl_esp")
 st.caption("Fuente: PRAS 2026")
