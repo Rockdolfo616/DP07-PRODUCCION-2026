@@ -102,7 +102,6 @@ if banner.is_file():
     centro.image(str(banner), use_container_width=True)
 st.markdown('<div class="dp07-accent"></div>', unsafe_allow_html=True)
 st.title("TOTAL DE CONSULTAS Y ATENCIONES")
-st.caption("Dirección Provincial de Salud de El Oro · Producción de establecimientos de salud · Fuente: PRAS")
 
 def formato_numero(x):
     try:
@@ -387,7 +386,6 @@ def mostrar_establecimientos(resultado, ultimo_mes):
         st.info("No se dispone de información mensual para el período seleccionado.")
         return {}
     nombres = nombres[:ultimo_mes]
-    st.caption(f"Período disponible: enero a {nombres[-1].lower()}.")
     if st.session_state.get("est_periodo") not in ["Acumulado"] + nombres:
         st.session_state["est_periodo"] = "Acumulado"
     periodo = st.selectbox("Período del módulo", ["Acumulado"] + nombres, key="est_periodo")
@@ -414,7 +412,8 @@ def mostrar_establecimientos(resultado, ultimo_mes):
     boton_descarga_excel(tabla,"ranking_establecimientos.xlsx","Ranking","dl_est_ranking")
     st.caption("Fuente: PRAS 2026")
     st.caption("Elaborado: Unidad Provincial de Estadística y Análisis de la Información del Sistema Nacional de Salud")
-    st.caption("Denominador: atenciones únicas de la selección. Si una atención figura en varias unidades, los porcentajes pueden sumar más de 100%.")
+    with st.expander("Nota metodológica del ranking", expanded=False):
+        st.write("Denominador: atenciones únicas de la selección. Si una atención figura en varias unidades, los porcentajes pueden sumar más de 100%.")
     st.subheader("Evolución mensual por establecimiento")
     opciones = [v[0] for v in datos["filas"]]
     indice = st.selectbox("Establecimiento para evolución", list(range(len(opciones)+1)), format_func=lambda i: "Total de la selección" if i==0 else opciones[i-1], key="est_evolucion")
@@ -463,7 +462,6 @@ if conn is None:
 # FILTROS EN CASCADA
 # ---------------------------------------------------------------------
 st.sidebar.title("Filtros de análisis")
-st.sidebar.caption("Seleccione el ámbito territorial y nivel de atención.")
 selecciones = {}
 for i, (etiqueta, key) in enumerate(FILTROS):
     vals = opciones_siguiente(conn, selecciones, i)
@@ -491,26 +489,12 @@ with st.sidebar.expander("Filtros aplicados"):
 # RESUMEN GENERAL
 # ---------------------------------------------------------------------
 ultimo_mes = meses_periodo_disponible(conn, selecciones["anio"])
-nombres_periodo = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
-anios = opciones_siguiente(conn, {}, 0)
-anio_visible = selecciones["anio"] if selecciones["anio"] != "Todos" else (anios[0] if len(anios) == 1 else "")
-if ultimo_mes and anio_visible:
-    st.caption(f"Período disponible: enero – {nombres_periodo[ultimo_mes-1]} de {anio_visible}" if ultimo_mes > 1 else f"Período disponible: enero de {anio_visible}")
-try:
-    fila_fecha = conn.execute("SELECT valor FROM metadata WHERE clave = ?", ("generado_en",)).fetchone()
-    if fila_fecha:
-        fecha = pd.to_datetime(fila_fecha[0], errors="coerce")
-        if pd.notna(fecha):
-            st.caption(f"Base generada: {fecha:%d/%m/%Y}")
-except sqlite3.Error:
-    pass
 st.subheader("RESUMEN GENERAL")
 c1, c2, c3 = st.columns(3)
 c1.metric("Total de Consultas", formato_numero(resultado["total_consultas"]))
 c2.metric("Total de Atenciones", formato_numero(resultado["total_atenciones"]))
 total_est = (resultado.get("establecimientos") or {}).get("total", [])
 c3.metric("Pacientes únicos con consulta", formato_numero(total_est[2]) if len(total_est) >= 3 else "No disponible")
-st.caption("Pacientes únicos: personas con consulta registrada, deduplicadas en la selección completa; no es la suma de los meses.")
 
 activos = [
     f"{etiqueta}: {etiqueta_filtro(selecciones[key])}"
@@ -629,4 +613,3 @@ st.caption(
 pie = BASE / "pie_institucional.png"
 if pie.is_file():
     st.image(str(pie), width=340)
-st.caption("Dashboard de producción en salud · DP07 · Ministerio de Salud Pública")
