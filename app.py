@@ -361,9 +361,9 @@ def mostrar_perfil(payload, nombre, numero_causas):
         ])
     )
     st.dataframe(sty, use_container_width=True, hide_index=True)
-    st.download_button("⬇️ Descargar tabla en Excel", data=dataframe_a_excel_bytes(salida.set_index("Nro"), nombre), file_name=nombre.lower().replace(" ", "_") + ".xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="dl_" + nombre)
     st.caption("Fuente: PRAS 2026")
     st.caption("Elaborado: Unidad Provincial de Estadística y Análisis de la Información del Sistema Nacional de Salud")
+    st.download_button("⬇️ Descargar tabla en Excel", data=dataframe_a_excel_bytes(salida.set_index("Nro"), nombre), file_name=nombre.lower().replace(" ", "_") + ".xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="dl_" + nombre)
 
 def meses_periodo_disponible(conn, anio):
     # Consultar el universo del año, sin filtros territoriales ni de nivel.
@@ -409,9 +409,9 @@ def mostrar_establecimientos(resultado, ultimo_mes):
     tabla.index.name = "Nro."
     st.subheader("Ranking de establecimientos")
     st.dataframe(tabla.style.format({**{c: formato_numero for c in indicadores}, "% de atenciones": "{:.2f}%"}), use_container_width=True)
-    boton_descarga_excel(tabla,"ranking_establecimientos.xlsx","Ranking","dl_est_ranking")
     st.caption("Fuente: PRAS 2026")
     st.caption("Elaborado: Unidad Provincial de Estadística y Análisis de la Información del Sistema Nacional de Salud")
+    boton_descarga_excel(tabla,"ranking_establecimientos.xlsx","Ranking","dl_est_ranking")
     with st.expander("Nota metodológica del ranking", expanded=False):
         st.write("Denominador: atenciones únicas de la selección. Si una atención figura en varias unidades, los porcentajes pueden sumar más de 100%.")
     st.subheader("Evolución mensual por establecimiento")
@@ -436,9 +436,9 @@ def mostrar_establecimientos(resultado, ultimo_mes):
     )
     grafico = grafico.properties(height=340).configure_view(stroke=None).configure_axis(gridColor="#e5e7eb")
     st.altair_chart(grafico, use_container_width=True)
-    boton_descarga_excel(evolucion,"evolucion_establecimientos.xlsx","Evolución","dl_est_evolucion")
     st.caption("Fuente: PRAS 2026")
     st.caption("Elaborado: Unidad Provincial de Estadística y Análisis de la Información del Sistema Nacional de Salud")
+    boton_descarga_excel(evolucion,"evolucion_establecimientos.xlsx","Evolución","dl_est_evolucion")
     resumen = pd.DataFrame([total],columns=indicadores,index=pd.Index(["Total de la selección"],name="Universo"))
     return {"Ranking establecimientos":tabla,"Evolucion establecimiento":evolucion,"Total establecimientos":resumen}
 
@@ -523,33 +523,33 @@ if seleccion_esp != opciones_esp:
         tabla_esp.loc["Total general"] = total_esp
         tabla_esp = tabla_esp.astype(int)
 st.dataframe(estilo_tabla(tabla_esp), use_container_width=True)
-boton_descarga_excel(tabla_esp, "consultas_atenciones_especialidad.xlsx", "Especialidad", "dl_esp")
 st.caption("Fuente: PRAS 2026")
 st.caption("Elaborado: Unidad Provincial de Estadística y Análisis de la Información del Sistema Nacional de Salud")
+boton_descarga_excel(tabla_esp, "consultas_atenciones_especialidad.xlsx", "Especialidad", "dl_esp")
 
 st.markdown("---")
 st.subheader("Total de Atenciones por Nivel de Atención y Mes")
 tabla_nivel = payload_a_df(resultado["nivel_mes"], "Nivel de Atención")
 st.dataframe(estilo_tabla(tabla_nivel).set_properties(subset=["Total"], **{"font-weight": "bold"}), use_container_width=True)
-boton_descarga_excel(tabla_nivel, "atenciones_nivel_mes.xlsx", "Nivel por mes", "dl_nivel")
 st.caption("Fuente: PRAS 2026")
 st.caption("Elaborado: Unidad Provincial de Estadística y Análisis de la Información del Sistema Nacional de Salud")
+boton_descarga_excel(tabla_nivel, "atenciones_nivel_mes.xlsx", "Nivel por mes", "dl_nivel")
 
 st.markdown("---")
 st.subheader("Total de Atenciones por Nacionalidad y Mes")
 tabla_nac = payload_a_df(resultado["nacionalidad_mes"], "Nacionalidad")
 st.dataframe(estilo_tabla(tabla_nac).set_properties(subset=["Total"], **{"font-weight": "bold"}), use_container_width=True)
-boton_descarga_excel(tabla_nac, "atenciones_nacionalidad_mes.xlsx", "Nacionalidad por mes", "dl_nac")
 st.caption("Fuente: PRAS 2026")
 st.caption("Elaborado: Unidad Provincial de Estadística y Análisis de la Información del Sistema Nacional de Salud")
+boton_descarga_excel(tabla_nac, "atenciones_nacionalidad_mes.xlsx", "Nacionalidad por mes", "dl_nac")
 
 st.markdown("---")
 st.subheader("Total de Atenciones por Cantón y Mes")
 tabla_canton = payload_a_df(resultado["canton_mes"], "Cantón")
 st.dataframe(estilo_tabla(tabla_canton).set_properties(subset=["Total"], **{"font-weight": "bold"}), use_container_width=True)
-boton_descarga_excel(tabla_canton, "atenciones_canton_mes.xlsx", "Cantón por mes", "dl_canton")
 st.caption("Fuente: PRAS 2026")
 st.caption("Elaborado: Unidad Provincial de Estadística y Análisis de la Información del Sistema Nacional de Salud")
+boton_descarga_excel(tabla_canton, "atenciones_canton_mes.xlsx", "Cantón por mes", "dl_canton")
 
 st.markdown("---")
 st.subheader("Numero de Embarazadas")
@@ -561,9 +561,9 @@ else:
         estilo_tabla(emb).set_properties(subset=["Total"], **{"font-weight": "bold"}),
         use_container_width=True
     )
-    boton_descarga_excel(emb, "numero_embarazadas.xlsx", "Embarazadas", "dl_emb")
     st.caption("Fuente: PRAS 2026")
     st.caption("Elaborado: Unidad Provincial de Estadística y Análisis de la Información del Sistema Nacional de Salud")
+    boton_descarga_excel(emb, "numero_embarazadas.xlsx", "Embarazadas", "dl_emb")
 
 st.markdown("---")
 tablas_establecimientos = mostrar_establecimientos(
